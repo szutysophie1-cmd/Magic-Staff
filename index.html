@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Magic Staff Adventure</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; font-family: sans-serif; }
+    canvas { display: block; background: #87CEEB; }
+
+    #ui {
+      position: absolute;
+      top: 10px; left: 10px;
+      z-index: 10;
+      background: rgba(255,255,255,0.9);
+      padding: 10px;
+      border-radius: 6px;
+      font-size: 14px;
+    }
+
+    .picker-row {
+      margin-top: 5px;
+    }
+
+    .color-picker, .staff-picker {
+      display: inline-block;
+      width: 20px;
+      height: 20px;
+      margin: 2px;
+      border: 2px solid #000;
+      cursor: pointer;
+    }
+
+    .staff-picker {
+      background-size: cover;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="ui">
+    <div><strong>Customize:</strong></div>
+    <div class="picker-row">Color:
+      <span id="colorOptions"></span>
+    </div>
+    <div class="picker-row">Staff:
+      <span id="staffOptions"></span>
+    </div>
+    <div style="margin-top: 6px;">Level: <span id="levelDisplay">1</span></div>
+    <div><small>Controls: ⬅️➡️ to move, ↑ to jump, Space = glide, F = shoot, E = AoE, Shift = Shield</small></div>
+  </div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+let gravity = 0.5;
+let keys = {};
+let level = 1;
+const totalLevels = 15;
+
+const player = {
+  x: 100, y: 0, width: 40, height: 40,
+  color: 'red',
+  yVelocity: 0,
+  xVelocity: 0,
+  onGround: false,
+  health: 3
+};
+
+const staff = {
+  type: 'basic',
+  active: false,
+  cooldown: 0
+};
+
+const colors = ['red', 'blue', 'green', 'purple', 'orange'];
+const staffStyles = ['basic', 'fire', 'ice'];
+
+let platforms = [];
+let projectiles = [];
+let enemies = [];
+
+const levels = {};
+for (let i = 1; i <= totalLevels; i++) {
+  levels[i] = [];
+  levels[i].push({ x: 0, y: canvas.height - 40, w: canvas.width, h: 40 });
+  for (let j = 0; j < i; j++) {
+    levels[i].push({
+      x: 150 + j * 150,
+      y: canvas.height - 100 - (j % 4) * 80,
+      w: 100, h: 20
+    });
+  }
+}
+
+function spawnEnemies() {
+  enemies = [];
+  if (level % 3 === 0) {
+    enemies.push({
+      x: 400,
+      y: canvas.height - 80,
+      width: 40,
+      height: 40,
+      direction: 1,
+      speed: 2,
+      health: 2
+    });
+  }
+}
+
+function resetPlayer() {
+  player.x = 100;
+  player.y = 0;
+  player.yVelocity = 0;
+  player.xVelocity = 0;
+}
+
+function loadLevel(n) {
+  platforms = levels[n] || [];
+  projectiles = [];
+  resetPlayer();
+  spawnEnemies();
+  document.getElementById('levelDisplay').textContent = n;
+}
+
+function shootProjectile() {
+  if (staff.cooldown > 0) return;
+  projectiles.push({
+    x: player.x + player.width / 2,
+    y: player.y + 10,
+    vx: 8,
+    w: 10,
+    h: 5,
+    color: 'yellow'
+  });
+  staff.cooldown = 30;
+}
+
+function aoeAttack() {
+  if (staff.cooldown > 0) return;
+  enemies.forEach(e => {
+    if (Math.abs(e.x - player.x) < 60 && Math.abs(e.y - player.y) < 60) {
+      e.health -= 1;
+    }
+  });
+  staff.cooldown = 60;
+}
+
+function shieldActive() {
+  return keys['Shift'];
+}
+
+function update() {
+  if (staff.cooldown > 0) staff.cooldown--;
+
+  // Movement
+  player.xVelocity = 0;
+  if (keys['ArrowLeft'] || keys['a']) player.xVelocity = -5;
+  if (keys['ArrowRight'] || keys['d']) player.xVelocity = 5;
+  if ((keys['ArrowUp'] || keys['w']) && player.onGround) {
+    player.yVelocity = -12;
+    player.onGround = false;
+  }
+
+  // Glide
+  if (keys[' '] && !player.onGround) {
+    player.yVelocity = Math.min(player.yVelocity, 1.5);
+  } else {
+    player.yVelocity += gravity;
+  }
+
+  player.x += player.xVelocity;
+  player.y += player.yVelocity;
+  player.onGround = false;
+
+  // Platform collisions
+  platforms.forEach(p => {
+    if (player.x < p.x + p.w &&
+        player.x + player.width > p.x &&
+        player.y < p.y + p.h &&
+        player.y + player.height > p.y) {
+      if (player.yVelocity > 0) {
+        player.y = p.y - player.height;
+        player.yVelocity = 0;
+        player.onGround = true;
+      }
+    }
+  });
+
+  // Enemy AI
+  enemies.forEach(e => {
+    e.x += e.speed * e.direction;
+    if (e.x < 0 || e.x + e.width > canvas.width) e.direction *= -1;
+
+    // Collision with player
+    if (player.x < e.x + e.width &&
+        player.x + player.width > e.x &&
+        player.y < e.y + e.height &&
+        player.y + player.height > e.y) {
+      if (!shieldActive()) {
+        player.health -= 0.01;
+      }
+    }
+  });
+
+  // Projectile logic
+  projectiles.forEach(p => p.x += p.vx);
+  projectiles = projectiles.filter(p => p.x < canvas.width);
+
+  enemies.forEach(e => {
+    projectiles.forEach(p => {
+      if (p.x < e.x + e.width &&
+          p.x + p.w > e.x &&
+          p.y < e.y + e.height &&
+          p.y + p.h > e.y) {
+        e.health -= 1;
+        p.x = canvas.width + 100; // remove projectile
+      }
+    });
+  });
+
+  enemies = enemies.filter(e => e.health > 0);
+
+  // Level complete
+  if (player.x > canvas.width - 40) {
+    level++;
+    if (level > totalLevels) {
+      alert("🎉 You beat all levels!");
+      level = 1;
+    }
+    loadLevel(level);
+  }
+
+  // Respawn if fallen
+  if (player.y > canvas.height + 200) {
+    resetPlayer();
+  }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Platforms
+  ctx.fillStyle = '#654321';
+  platforms.forEach(p => ctx.fillRect(p.x, p.y, p.w, p.h));
+
+  // Player
+  ctx.fillStyle = player.color;
+  ctx.fillRect(player.x, player.y, player.width, player.height);
+
+  // Staff visual
+  ctx.fillStyle = 'gold';
+  ctx.fillRect(player.x + player.width, player.y + 10, 6, 30);
+
+  // Projectiles
+  projectiles.forEach(p => {
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x, p.y, p.w, p.h);
+  });
+
+  // Enemies
+  enemies.forEach(e => {
+    ctx.fillStyle = 'black';
+    ctx.fillRect(e.x, e.y, e.width, e.height);
+  });
+
+  // Shield
+  if (shieldActive()) {
+    ctx.strokeStyle = 'cyan';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(player.x - 5, player.y - 5,
+    ctx.strokeRect(player.x - 5, player.y - 5, player.width + 10, player.height + 10);
+  }
+}
+
+function gameLoop() {
+  update();
+  draw();
+  requestAnimationFrame(gameLoop);
+}
+
+// Controls
+window.addEventListener('keydown', e => {
+  keys[e.key] = true;
+  if (e.key === 'f') shootProjectile();
+  if (e.key === 'e') aoeAttack();
+});
+window.addEventListener('keyup', e => {
+  keys[e.key] = false;
+});
+
+// Resize handler
+window.addEventListener('resize', () => {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+  loadLevel(level);
+});
+
+// UI setup
+const colorOptions = document.getElementById('colorOptions');
+colors.forEach(c => {
+  const box = document.createElement('div');
+  box.className = 'color-picker';
+  box.style.background = c;
+  box.onclick = () => player.color = c;
+  colorOptions.appendChild(box);
+});
+
+const staffOptions = document.getElementById('staffOptions');
+staffStyles.forEach(s => {
+  const box = document.createElement('div');
+  box.className = 'staff-picker';
+  box.style.background = s === 'fire' ? 'red' : (s === 'ice' ? 'lightblue' : 'gray');
+  box.onclick = () => staff.type = s;
+  staffOptions.appendChild(box);
+});
+
+// Start game
+loadLevel(level);
+gameLoop();
+</script>
+</body>
+</html>
